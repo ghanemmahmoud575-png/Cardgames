@@ -1,0 +1,755 @@
+📱 تطبيق CodeNames كامل مع رومات وأوفلاين/أونلاين
+
+هيكل التطبيق:
+
+```
+codeNames-app/
+├── index.html              # اللوبي الرئيسي
+├── lobby.html             # الرومات
+├── game.html              # اللعبة
+├── offline.html           # وضع أوفلاين
+├── manifest.json          # PWA
+├── service-worker.js      # للعمل أوفلاين
+├── app.js                 # منطق التطبيق
+├── socket.js              # WebSocket للأونلاين
+├── style.css              # الأنماط
+├── package.json           # لتحويل APK
+└── icons/                 # أيقونات للتطبيق
+```
+
+1. ملف manifest.json (لتثبيت التطبيق)
+
+```json
+{
+  "name": "CodeNames - لعبة الإشارات",
+  "short_name": "CodeNames",
+  "description": "لعبة ذكاء للفريقين مع نظام رومات",
+  "start_url": "/index.html",
+  "display": "standalone",
+  "background_color": "#0c2461",
+  "theme_color": "#0c2461",
+  "orientation": "portrait",
+  "icons": [
+    {
+      "src": "icons/icon-72x72.png",
+      "sizes": "72x72",
+      "type": "image/png"
+    },
+    {
+      "src": "icons/icon-96x96.png",
+      "sizes": "96x96",
+      "type": "image/png"
+    },
+    {
+      "src": "icons/icon-128x128.png",
+      "sizes": "128x128",
+      "type": "image/png"
+    },
+    {
+      "src": "icons/icon-144x144.png",
+      "sizes": "144x144",
+      "type": "image/png"
+    },
+    {
+      "src": "icons/icon-152x152.png",
+      "sizes": "152x152",
+      "type": "image/png"
+    },
+    {
+      "src": "icons/icon-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "icons/icon-384x384.png",
+      "sizes": "384x384",
+      "type": "image/png"
+    },
+    {
+      "src": "icons/icon-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ],
+  "categories": ["game", "entertainment"],
+  "lang": "ar",
+  "dir": "rtl"
+}
+```
+
+2. ملف service-worker.js (للعمل أوفلاين)
+
+```javascript
+const CACHE_NAME = 'codenames-v2';
+const OFFLINE_URL = 'offline.html';
+
+// الملفات التي سيتم تخزينها للتشغيل أوفلاين
+const urlsToCache = [
+  '/',
+  '/index.html',
+  '/lobby.html',
+  '/game.html',
+  '/offline.html',
+  '/style.css',
+  '/app.js',
+  '/socket.js',
+  '/icons/icon-192x192.png',
+  '/icons/icon-512x512.png'
+];
+
+// تثبيت Service Worker
+self.addEventListener('install', event => {
+  event.waitUntil(
+    caches.open(CACHE_NAME)
+      .then(cache => {
+        return cache.addAll(urlsToCache);
+      })
+  );
+  self.skipWaiting();
+});
+
+// تفعيل Service Worker
+self.addEventListener('activate', event => {
+  event.waitUntil(
+    caches.keys().then(cacheNames => {
+      return Promise.all(
+        cacheNames.map(cacheName => {
+          if (cacheName !== CACHE_NAME) {
+            return caches.delete(cacheName);
+          }
+        })
+      );
+    })
+  );
+  self.clients.claim();
+});
+
+// إدارة الطلبات
+self.addEventListener('fetch', event => {
+  // تجاهل طلبات POST وغير GET
+  if (event.request.method !== 'GET') return;
+  
+  event.respondWith(
+    caches.match(event.request)
+      .then(response => {
+        // إذا وجد الملف في الكاش
+        if (response) {
+          return response;
+        }
+        
+        // إذا لم يوجد، نحمله من الشبكة
+        return fetch(event.request)
+          .then(response => {
+            // إذا فشل التحميل (أوفلاين)
+            if (!response || response.status !== 200 || response.type !== 'basic') {
+              return response;
+            }
+            
+            // تخزين الملف الجديد في الكاش
+            const responseToCache = response.clone();
+            caches.open(CACHE_NAME)
+              .then(cache => {
+                cache.put(event.request, responseToCache);
+              });
+            
+            return response;
+          })
+          .catch(() => {
+            // إذا كنا أوفلاين ونحاول تحميل صفحة، نعرض offline.html
+            if (event.request.headers.get('accept').includes('text/html')) {
+              return caches.match(OFFLINE_URL);
+            }
+          });
+      })
+  );
+});
+
+// الرسائل من الصفحة الرئيسية
+self.addEventListener('message', event => {
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
+});
+```
+
+3. ملف index.html (الصفحة الرئيسية)
+
+```html
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CodeNames - اللوبي الرئيسي</title>
+    <meta name="theme-color" content="#0c2461">
+    <link rel="manifest" href="manifest.json">
+    <link rel="icon" href="icons/icon-192x192.png">
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        }
+        
+        body {
+            background: linear-gradient(135deg, #0c2461 0%, #1e3799 100%);
+            color: white;
+            min-height: 100vh;
+        }
+        
+        .app-container {
+            max-width: 1200px;
+            margin: 0 auto;
+            padding: 20px;
+        }
+        
+        /* شريط التنقل */
+        .navbar {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 20px 0;
+            margin-bottom: 40px;
+            border-bottom: 2px solid rgba(255, 255, 255, 0.1);
+        }
+        
+        .app-logo {
+            display: flex;
+            align-items: center;
+            gap: 15px;
+        }
+        
+        .logo-icon {
+            font-size: 2.5rem;
+            color: #fbc531;
+        }
+        
+        .app-name {
+            font-size: 2rem;
+            font-weight: bold;
+        }
+        
+        .connection-status {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding: 10px 20px;
+            border-radius: 25px;
+            font-weight: bold;
+        }
+        
+        .status-online {
+            background: rgba(15, 204, 69, 0.2);
+            color: #0fcc45;
+            border: 2px solid #0fcc45;
+        }
+        
+        .status-offline {
+            background: rgba(232, 65, 24, 0.2);
+            color: #e84118;
+            border: 2px solid #e84118;
+        }
+        
+        .status-dot {
+            width: 12px;
+            height: 12px;
+            border-radius: 50%;
+        }
+        
+        .status-dot.online { background: #0fcc45; animation: pulse 2s infinite; }
+        .status-dot.offline { background: #e84118; }
+        
+        @keyframes pulse {
+            0% { opacity: 1; }
+            50% { opacity: 0.5; }
+            100% { opacity: 1; }
+        }
+        
+        /* منطقة المحتوى الرئيسي */
+        .main-content {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 40px;
+            margin-top: 50px;
+        }
+        
+        .welcome-section {
+            text-align: center;
+            margin-bottom: 30px;
+        }
+        
+        .welcome-title {
+            font-size: 3.5rem;
+            margin-bottom: 20px;
+            background: linear-gradient(to right, #ff3838, #fbc531, #17c0eb);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+        }
+        
+        .welcome-subtitle {
+            font-size: 1.4rem;
+            color: #dfe6e9;
+            max-width: 800px;
+            margin: 0 auto;
+            line-height: 1.6;
+        }
+        
+        /* بطاقات الخيارات */
+        .options-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+            gap: 30px;
+            width: 100%;
+            max-width: 1000px;
+            margin: 30px 0;
+        }
+        
+        .option-card {
+            background: rgba(255, 255, 255, 0.1);
+            border-radius: 20px;
+            padding: 35px;
+            text-align: center;
+            cursor: pointer;
+            transition: all 0.3s ease;
+            border: 2px solid transparent;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 20px;
+            height: 100%;
+        }
+        
+        .option-card:hover {
+            transform: translateY(-10px);
+            background: rgba(255, 255, 255, 0.15);
+            border-color: #fbc531;
+            box-shadow: 0 15px 40px rgba(0, 0, 0, 0.3);
+        }
+        
+        .option-icon {
+            font-size: 4rem;
+            margin-bottom: 10px;
+        }
+        
+        .option-title {
+            font-size: 2rem;
+            margin-bottom: 15px;
+            color: #fbc531;
+        }
+        
+        .option-desc {
+            font-size: 1.1rem;
+            color: #b0b0b0;
+            line-height: 1.5;
+        }
+        
+        /* أزرار التثبيت */
+        .install-section {
+            margin-top: 50px;
+            text-align: center;
+            padding: 30px;
+            background: rgba(255, 255, 255, 0.05);
+            border-radius: 20px;
+            border: 2px dashed #fbc531;
+            max-width: 600px;
+            width: 100%;
+        }
+        
+        .btn {
+            padding: 18px 35px;
+            border: none;
+            border-radius: 15px;
+            font-size: 1.3rem;
+            font-weight: bold;
+            cursor: pointer;
+            transition: all 0.3s;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 15px;
+            margin: 10px;
+            min-width: 200px;
+        }
+        
+        .btn-primary {
+            background: linear-gradient(135deg, #0fcc45, #09a535);
+            color: white;
+        }
+        
+        .btn-secondary {
+            background: linear-gradient(135deg, #00a8ff, #0097e6);
+            color: white;
+        }
+        
+        .btn-warning {
+            background: linear-gradient(135deg, #fbc531, #e1b12c);
+            color: #333;
+        }
+        
+        .btn:hover {
+            transform: translateY(-3px);
+            box-shadow: 0 10px 25px rgba(0, 0, 0, 0.3);
+        }
+        
+        /* معلومات التطبيق */
+        .app-info {
+            margin-top: 50px;
+            padding: 30px;
+            background: rgba(255, 255, 255, 0.05);
+            border-radius: 20px;
+            max-width: 800px;
+            width: 100%;
+        }
+        
+        .features-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 20px;
+            margin-top: 30px;
+        }
+        
+        .feature-item {
+            display: flex;
+            align-items: center;
+            gap: 15px;
+            padding: 15px;
+            background: rgba(255, 255, 255, 0.05);
+            border-radius: 10px;
+        }
+        
+        .feature-icon {
+            font-size: 1.5rem;
+            color: #fbc531;
+        }
+        
+        /* التنبيهات */
+        .alert {
+            position: fixed;
+            bottom: 20px;
+            right: 20px;
+            padding: 20px;
+            border-radius: 15px;
+            background: rgba(0, 0, 0, 0.9);
+            color: white;
+            z-index: 1000;
+            animation: slideUp 0.3s ease;
+            max-width: 400px;
+            border-left: 5px solid #fbc531;
+        }
+        
+        @keyframes slideUp {
+            from { transform: translateY(100%); opacity: 0; }
+            to { transform: translateY(0); opacity: 1; }
+        }
+        
+        /* تخصيص للأجهزة الصغيرة */
+        @media (max-width: 768px) {
+            .welcome-title { font-size: 2.5rem; }
+            .options-grid { grid-template-columns: 1fr; }
+            .navbar { flex-direction: column; gap: 20px; }
+            .btn { width: 100%; }
+        }
+    </style>
+</head>
+<body>
+    <div class="app-container">
+        <!-- شريط التنقل -->
+        <nav class="navbar">
+            <div class="app-logo">
+                <div class="logo-icon">🎮</div>
+                <div class="app-name">CodeNames</div>
+            </div>
+            
+            <div class="connection-status status-online" id="connectionStatus">
+                <div class="status-dot online"></div>
+                <span>متصل بالإنترنت</span>
+            </div>
+        </nav>
+        
+        <!-- المحتوى الرئيسي -->
+        <div class="main-content">
+            <div class="welcome-section">
+                <h1 class="welcome-title">🎲 مرحباً بك في CodeNames!</h1>
+                <p class="welcome-subtitle">
+                    لعبة الذكاء والتخمين الأشهر! فريقان، قائد، وإشارات غامضة. 
+                    العب مع أصدقائك محلياً أو اونلاين، أو العب أوفلاين ضد الكمبيوتر.
+                </p>
+            </div>
+            
+            <div class="options-grid">
+                <!-- خيار اللعب المحلي -->
+                <div class="option-card" id="localPlayBtn">
+                    <div class="option-icon">👥</div>
+                    <h3 class="option-title">لعب محلي</h3>
+                    <p class="option-desc">
+                        العب مع أصدقائك على نفس الجهاز. 
+                        مثالي للاجتماعات والحفلات. لا يحتاج إنترنت.
+                    </p>
+                    <button class="btn btn-primary">بدء لعبة محلية</button>
+                </div>
+                
+                <!-- خيار الرومات اونلاين -->
+                <div class="option-card" id="onlinePlayBtn">
+                    <div class="option-icon">🌐</div>
+                    <h3 class="option-title">رومات اونلاين</h3>
+                    <p class="option-desc">
+                        انضم أو أنشئ رومات للعب مع أصدقائك عن بعد.
+                        دردشة مباشرة وتنافس مع لاعبين من كل مكان.
+                    </p>
+                    <button class="btn btn-secondary">الدخول للرومات</button>
+                </div>
+                
+                <!-- خيار اللعب ضد الكمبيوتر -->
+                <div class="option-card" id="aiPlayBtn">
+                    <div class="option-icon">🤖</div>
+                    <h3 class="option-title">ضد الكمبيوتر</h3>
+                    <p class="option-desc">
+                        تدرب أو العب بمفردك ضد ذكاء اصطناعي متطور.
+                        اختر مستوى الصعوبة وتحدى نفسك.
+                    </p>
+                    <button class="btn btn-warning">مواجهة الكمبيوتر</button>
+                </div>
+            </div>
+            
+            <!-- قسم التثبيت -->
+            <div class="install-section" id="installSection" style="display: none;">
+                <h3 style="color: #fbc531; margin-bottom: 20px;">📱 تثبيت التطبيق</h3>
+                <p style="margin-bottom: 25px;">قم بتثبيت التطبيق على هاتفك لتجربة أفضل!</p>
+                <button class="btn btn-primary" id="installBtn">
+                    ⬇️ تثبيت CodeNames
+                </button>
+            </div>
+            
+            <!-- معلومات التطبيق -->
+            <div class="app-info">
+                <h3 style="color: #fbc531; margin-bottom: 20px;">✨ مميزات التطبيق</h3>
+                <div class="features-grid">
+                    <div class="feature-item">
+                        <div class="feature-icon">⚡</div>
+                        <span>يعمل أوفلاين بالكامل</span>
+                    </div>
+                    <div class="feature-item">
+                        <div class="feature-icon">👥</div>
+                        <span>رومات اونلاين متعددة</span>
+                    </div>
+                    <div class="feature-item">
+                        <div class="feature-icon">🎮</div>
+                        <span>واجهة عربية كاملة</span>
+                    </div>
+                    <div class="feature-item">
+                        <div class="feature-icon">📊</div>
+                        <span>إحصائيات ومستويات</span>
+                    </div>
+                    <div class="feature-item">
+                        <div class="feature-icon">🔔</div>
+                        <span>إشعارات مباشرة</span>
+                    </div>
+                    <div class="feature-item">
+                        <div class="feature-icon">🎨</div>
+                        <span>تخصيص وسمات</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+    
+    <!-- تنبيهات -->
+    <div id="alertContainer"></div>
+    
+    <script>
+        // بيانات التطبيق
+        const appData = {
+            isOnline: navigator.onLine,
+            deferredPrompt: null,
+            isInstalled: false
+        };
+
+        // تهيئة التطبيق
+        function initApp() {
+            setupEventListeners();
+            checkConnection();
+            checkPWAInstallable();
+            registerServiceWorker();
+            
+            // اختبار إذا كان التطبيق مثبتاً
+            if (window.matchMedia('(display-mode: standalone)').matches) {
+                appData.isInstalled = true;
+                showAlert('📱 التطبيق مثبت! تجربة ممتازة مضمونة!', 'success');
+            }
+        }
+
+        // إعداد مستمعي الأحداث
+        function setupEventListeners() {
+            // أحداث الأزرار
+            document.getElementById('localPlayBtn').addEventListener('click', startLocalGame);
+            document.getElementById('onlinePlayBtn').addEventListener('click', goToLobby);
+            document.getElementById('aiPlayBtn').addEventListener('click', startAIGame);
+            
+            // أحداث الاتصال
+            window.addEventListener('online', updateConnectionStatus);
+            window.addEventListener('offline', updateConnectionStatus);
+            
+            // حدث تثبيت PWA
+            window.addEventListener('beforeinstallprompt', (e) => {
+                e.preventDefault();
+                appData.deferredPrompt = e;
+                document.getElementById('installSection').style.display = 'block';
+            });
+            
+            // زر التثبيت
+            document.getElementById('installBtn').addEventListener('click', installPWA);
+        }
+
+        // التحقق من الاتصال
+        function checkConnection() {
+            appData.isOnline = navigator.onLine;
+            updateConnectionStatus();
+        }
+
+        // تحديث حالة الاتصال
+        function updateConnectionStatus() {
+            const statusEl = document.getElementById('connectionStatus');
+            appData.isOnline = navigator.onLine;
+            
+            if (appData.isOnline) {
+                statusEl.className = 'connection-status status-online';
+                statusEl.innerHTML = `
+                    <div class="status-dot online"></div>
+                    <span>متصل بالإنترنت</span>
+                `;
+            } else {
+                statusEl.className = 'connection-status status-offline';
+                statusEl.innerHTML = `
+                    <div class="status-dot offline"></div>
+                    <span>وضع أوفلاين</span>
+                `;
+                showAlert('⚠️ أنت غير متصل بالإنترنت. اللعب المحلي فقط متاح.', 'warning');
+            }
+        }
+
+        // تسجيل Service Worker
+        function registerServiceWorker() {
+            if ('serviceWorker' in navigator) {
+                navigator.serviceWorker.register('service-worker.js')
+                    .then(registration => {
+                        console.log('✅ Service Worker registered:', registration);
+                    })
+                    .catch(error => {
+                        console.log('❌ Service Worker registration failed:', error);
+                    });
+            }
+        }
+
+        // التحقق إذا كان يمكن تثبيت PWA
+        function checkPWAInstallable() {
+            // إذا لم يكن التطبيق مثبتاً وعرض PWA مدعوم
+            if (!appData.isInstalled && 
+                window.matchMedia('(display-mode: browser)').matches) {
+                // عرض زر التثبيت بعد 5 ثواني
+                setTimeout(() => {
+                    if (appData.deferredPrompt) {
+                        document.getElementById('installSection').style.display = 'block';
+                    }
+                }, 5000);
+            }
+        }
+
+        // تثبيت PWA
+        function installPWA() {
+            if (!appData.deferredPrompt) {
+                showAlert('التطبيق مثبت بالفعل أو غير مدعوم', 'warning');
+                return;
+            }
+            
+            appData.deferredPrompt.prompt();
+            
+            appData.deferredPrompt.userChoice.then((choiceResult) => {
+                if (choiceResult.outcome === 'accepted') {
+                    showAlert('✅ تم تثبيت التطبيق بنجاح!', 'success');
+                    appData.isInstalled = true;
+                    document.getElementById('installSection').style.display = 'none';
+                }
+                appData.deferredPrompt = null;
+            });
+        }
+
+        // بدء لعبة محلية
+        function startLocalGame() {
+            if (!appData.isOnline) {
+                // حفظ بيانات اللعبة للوضع أوفلاين
+                localStorage.setItem('gameMode', 'local');
+                localStorage.setItem('gameTime', new Date().toISOString());
+            }
+            window.location.href = 'game.html?mode=local';
+        }
+
+        // الذهاب إلى الرومات
+        function goToLobby() {
+            if (!appData.isOnline) {
+                showAlert('⚠️ تحتاج اتصال إنترنت للدخول للرومات!', 'warning');
+                return;
+            }
+            window.location.href = 'lobby.html';
+        }
+
+        // بدء لعبة ضد الكمبيوتر
+        function startAIGame() {
+            localStorage.setItem('gameMode', 'ai');
+            window.location.href = 'game.html?mode=ai';
+        }
+
+        // عرض تنبيه
+        function showAlert(message, type = 'info') {
+            const alertContainer = document.getElementById('alertContainer');
+            
+            const alert = document.createElement('div');
+            alert.className = 'alert';
+            alert.innerHTML = `
+                <div style="display: flex; align-items: center; gap: 15px;">
+                    <div style="font-size: 1.5rem;">
+                        ${type === 'success' ? '✅' : type === 'warning' ? '⚠️' : 'ℹ️'}
+                    </div>
+                    <div>${message}</div>
+                </div>
+            `;
+            
+            alertContainer.appendChild(alert);
+            
+            // إزالة التنبيه بعد 5 ثواني
+            setTimeout(() => {
+                if (alert.parentNode) {
+                    alert.style.animation = 'slideUp 0.3s ease reverse';
+                    setTimeout(() => alert.remove(), 300);
+                }
+            }, 5000);
+        }
+
+        // بدء التطبيق
+        window.addEventListener('DOMContentLoaded', initApp);
+    </script>
+</body>
+</html>
+```
+
+4. ملف lobby.html (صفحة الرومات)
+
+```html
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CodeNames - الرومات</title>
+    <link rel="stylesheet" href="style.css">
+    <style>
+        .lobby-container {
+            padding: 20px;
+            max-width: 1200px;
+            margin: 0 auto;
+        }
+        
+        .rooms-grid {
+            display: grid;
+            grid
